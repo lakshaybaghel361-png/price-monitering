@@ -1,136 +1,101 @@
 import pandas as pd
 from database import run_query
 
+# Joins each product with only its most recent price
+# Joins each product with only its most recent price
+LATEST_PRICE_JOIN = """
+    FROM products p
+    JOIN (
+        SELECT id, product_id, price,
+               ROW_NUMBER() OVER (
+                   PARTITION BY product_id
+                   ORDER BY checked_at DESC, id DESC
+               ) AS rn
+        FROM price_history
+    ) ph ON ph.product_id = p.id AND ph.rn = 1
+"""
 
-# 1. PRICE SUMMARY
+
+def to_dataframe(rows, columns):
+    """Returns a DataFrame that has the right columns even when there are no rows."""
+    return pd.DataFrame(rows, columns=columns)
+
+
 def price_summary():
-
-    query = """
-    SELECT
-        p.id AS product_id,
-        p.title,
-        p.category,
-        latest.price AS current_price,
-        previous.price AS previous_price,
-
-        ROUND(
-            (latest.price - previous.price)
-            / NULLIF(previous.price, 0) * 100, 2
-        ) AS change_pct,
-
-        latest.checked_at AS last_updated
-
-    FROM products p
-
-    JOIN price_history latest
-        ON latest.id = (
-            SELECT MAX(h.id)
-            FROM price_history h
-            WHERE h.product_id = p.id
-        )
-
-    LEFT JOIN price_history previous
-        ON previous.id = (
-            SELECT MAX(h2.id)
-            FROM price_history h2
-            WHERE h2.product_id = p.id
-              AND h2.id < latest.id
-        )
-
-    ORDER BY p.id
+    """Latest price of each product."""
+    sql = f"""
+        SELECT
+            p.id,
+            p.title,
+            p.category,
+            ph.price AS current,
+            (SELECT MIN(price) FROM price_history
+             WHERE product_id = p.id) AS lowest,
+            (SELECT COUNT(*) FROM price_history
+             WHERE product_id = p.id) AS checks,
+            (SELECT MAX(price) FROM price_history
+             WHERE product_id = p.id) AS highest,
+            ROUND(
+                ((SELECT MAX(price) FROM price_history
+                  WHERE product_id = p.id) -
+                 (SELECT MIN(price) FROM price_history
+                  WHERE product_id = p.id)) /
+                NULLIF((SELECT MIN(price) FROM price_history
+                        WHERE product_id = p.id), 0) * 100, 2
+            ) AS swing_pct
+        {LATEST_PRICE_JOIN}
+        ORDER BY p.id
     """
-
-    data = run_query(query)
-    return pd.DataFrame(data)
+    return to_dataframe(run_query(sql), ["id", "title", "category", "current", "lowest", "checks", "highest", "swing_pct"])
 
 
-# 2. CATEGORY SUMMARY
 def category_summary():
-
-    query = """
-    SELECT
-        p.category,
-        COUNT(p.id) AS total_products,
-        ROUND(AVG(latest.price), 2) AS average_price,
-        ROUND(MIN(latest.price), 2) AS minimum_price,
-        ROUND(MAX(latest.price), 2) AS maximum_price
-
-    FROM products p
-
-    JOIN price_history latest
-        ON latest.id = (
-            SELECT MAX(h.id)
-            FROM price_history h
-            WHERE h.product_id = p.id
-        )
-
-    GROUP BY p.category
-    ORDER BY total_products DESC
+    """Total products and average, lowest and highest current price per category."""
+    sql = f"""
+        SELECT
+            p.category,
+            COUNT(*) AS total_products,
+            ROUND(AVG(ph.price), 2) AS avg_price,
+            MIN(ph.price) AS min_price,
+            MAX(ph.price) AS max_price
+        {LATEST_PRICE_JOIN}
+        GROUP BY p.category
+        ORDER BY total_products DESC
     """
+    columns = ["category", "total_products", "avg_price", "min_price", "max_price"]
+    return to_dataframe(run_query(sql), columns)
 
-    data = run_query(query)
-    return pd.DataFrame(data)
 
-
-# 3. PRICE HISTORY
-def price_history(product_id=None, limit=100):
-
-    limit = max(1, min(int(limit), 1000))
-
-    query = """
-    SELECT
-        p.title,
-        ph.product_id,
-        ph.price,
-        ph.checked_at
-
-    FROM price_history ph
-
-    JOIN products p
-        ON p.id = ph.product_id
+def recent_alerts(limit=20):
+    """Most recent price alerts with the product name."""
+    sql = f"""
+        SELECT
+            a.id,
+            p.title AS product,
+            a.old_price,
+            a.new_price,
+            ROUND(((a.new_price - a.old_price) / a.old_price) * 100, 2) AS change_percent,
+            a.created_at
+        FROM alerts a
+        JOIN products p ON a.product_id = p.id
+        ORDER BY a.created_at DESC, a.id DESC
+        LIMIT {int(limit)}
     """
+    columns = ["id", "product", "old_price", "new_price", "change_percent", "created_at"]
+    return to_dataframe(run_query(sql), columns)
 
-    if product_id is not None:
-        product_id = int(product_id)
-        query += f" WHERE ph.product_id = {product_id}"
-
-    query += f"""
-    ORDER BY ph.checked_at DESC, ph.id DESC
-    LIMIT {limit}
+def price_history(product_id=None):
+    """Price history of one product, or of all products if no id is given."""
+    where = "" if product_id is None else f"WHERE ph.product_id = {int(product_id)}"
+    sql = f"""
+        SELECT
+            ph.id,
+            p.title AS product,
+            ph.price,
+            ph.checked_at AS recorded_at
+        FROM price_history ph
+        JOIN products p ON ph.product_id = p.id
+        {where}
+        ORDER BY ph.checked_at
     """
-
-    data = run_query(query)
-    return pd.DataFrame(data)
-
-
-# 4. RECENT ALERTS
-def recent_alerts(limit=10):
-
-    limit = max(1, min(int(limit), 1000))
-
-    query = f"""
-    SELECT
-        a.id AS alert_id,
-        p.title,
-        p.category,
-        a.old_price,
-        a.new_price,
-        a.change_pct,
-        a.created_at
-
-    FROM alerts a
-
-    JOIN products p
-        ON p.id = a.product_id
-
-    ORDER BY a.created_at DESC, a.id DESC
-    LIMIT {limit}
-    """
-
-    data = run_query(query)
-    return pd.DataFrame(data)
-
-
-# Singular-name compatibility
-def recent_alert(limit=10):
-    return recent_alerts(limit)
+    return to_dataframe(run_query(sql), ["id", "product", "price", "recorded_at"])
