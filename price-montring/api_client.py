@@ -1,3 +1,4 @@
+import os
 import random
 from datetime import datetime, timedelta
 
@@ -71,13 +72,22 @@ def store_prices(products):
         now = datetime.now()
         with conn.cursor() as cur:
             for product in products:
-                cur.execute(
-                    """INSERT INTO products (id, title, category)
-                       VALUES (%s, %s, %s)
-                       ON DUPLICATE KEY UPDATE
-                       title = VALUES(title), category = VALUES(category)""",
-                    (product["id"], product["title"], product["category"]),
-                )
+                if os.getenv("DB_HOST") and os.getenv("DB_USER") and os.getenv("DB_PASSWORD"):
+                    cur.execute(
+                        """INSERT INTO products (id, title, category)
+                           VALUES (%s, %s, %s)
+                           ON DUPLICATE KEY UPDATE
+                           title = VALUES(title), category = VALUES(category)""",
+                        (product["id"], product["title"], product["category"]),
+                    )
+                else:
+                    cur.execute(
+                        """INSERT INTO products (id, title, category)
+                           VALUES (%s, %s, %s)
+                           ON CONFLICT(id) DO UPDATE SET
+                           title = excluded.title, category = excluded.category""",
+                        (product["id"], product["title"], product["category"]),
+                    )
                 cur.execute(
                     """INSERT INTO price_history (product_id, price, checked_at)
                        VALUES (%s, %s, %s)""",
