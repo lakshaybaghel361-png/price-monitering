@@ -1,114 +1,116 @@
+import os
+import re
+import certifi
 import pymysql
 from decimal import Decimal
 
-def connect():
-    return pymysql.connect(
-        host = "gateway01.ap-northeast-1.prod.aws.tidbcloud.com",
-        user = "3TkFmmY8HmWx6Qm.root",
-        password = "plG5qUZxds3iIZPJ",
-        database = "price_monitoring",
-        port=4000,
-        cursorclass= pymysql.cursors.DictCursor,
-        autocommit=True
-)
 
-conn = connect()
-cur = conn.cursor()
+def _settings():
+    return {
+        "host": os.environ["DB_HOST"],
+        "user": os.environ["DB_USER"],
+        "password": os.environ["DB_PASSWORD"],
+        "port": int(os.getenv("DB_PORT", "4000")),
+    }
 
-cur.execute("CREATE DATABASE IF NOT EXISTS price_monitoring")
 
-print("Database created successfully!")
+def connect(use_database=True):
+    config = _settings()
+    if use_database:
+        config["database"] = os.getenv("DB_NAME", "price_monitoring")
+    # TiDB Cloud requires TLS.
+    config["ssl"] = {"ca": certifi.where()}
+    config["cursorclass"] = pymysql.cursors.DictCursor
+    config["autocommit"] = False
+    config["connect_timeout"] = 15
+    return pymysql.connect(**config)
 
-cur.close()
-conn.close()
 
-# SETUP TABLES
+def create_database():
+    database_name = os.getenv("DB_NAME", "price_monitoring")
+    if not re.fullmatch(r"[A-Za-z0-9_]+", database_name):
+        raise ValueError("DB_NAME contains unsupported characters")
+
+    conn = connect(use_database=False)
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"CREATE DATABASE IF NOT EXISTS `{database_name}`")
+        conn.commit()
+    finally:
+        conn.close()
+
 
 def create_tables():
-
+    create_database()
     conn = connect()
-    cur = conn.cursor()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS products (
+                    id INT PRIMARY KEY,
+                    title VARCHAR(255) NOT NULL,
+                    category VARCHAR(100)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS price_history (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    product_id INT NOT NULL,
+                    price DECIMAL(10,2) NOT NULL,
+                    checked_at DATETIME NOT NULL,
+                    INDEX idx_price_product_date (product_id, checked_at),
+                    FOREIGN KEY (product_id) REFERENCES products(id)
+                )
+            """)
+            cur.execute("""
+                CREATE TABLE IF NOT EXISTS alerts (
+                    id INT AUTO_INCREMENT PRIMARY KEY,
+                    product_id INT NOT NULL,
+                    old_price DECIMAL(10,2),
+                    new_price DECIMAL(10,2),
+                    change_pct DECIMAL(6,2),
+                    created_at DATETIME NOT NULL,
+                    previous_history_id INT,
+                    current_history_id INT,
+                    UNIQUE KEY unique_price_comparison
+                        (previous_history_id, current_history_id),
+                    FOREIGN KEY (product_id) REFERENCES products(id),
+                    FOREIGN KEY (previous_history_id) REFERENCES price_history(id),
+                    FOREIGN KEY (current_history_id) REFERENCES price_history(id)
+                )
+            """)
+        conn.commit()
+    finally:
+        conn.close()
 
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS PRODUCTS(
-         ID INT PRIMARY KEY,
-         TITLE VARCHAR(255) NOT NULL,
-         CATEGORY VARCHAR(100))
-    """)
 
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS PRICE_HISTORY(
-         ID INT AUTO_INCREMENT PRIMARY KEY,
-         PRODUCT_ID INT NOT NULL,
-         PRICE DECIMAL(10,2) NOT NULL,
-         CHECKED_AT DATETIME NOT NULL,
-         FOREIGN KEY(PRODUCT_ID) REFERENCES PRODUCTS(ID))
-    """)
-
-    cur.execute("""
-    CREATE TABLE IF NOT EXISTS ALERTS(
-    ID INT AUTO_INCREMENT PRIMARY KEY,
-    PRODUCT_ID INT NOT NULL,
-    OLD_PRICE DECIMAL(10,2),
-    NEW_PRICE DECIMAL(10,2),
-    CHANGE_PCT DECIMAL(6,2),
-    CREATED_AT DATETIME NOT NULL,
-    PREVIOUS_HISTORY_ID INT,
-    CURRENT_HISTORY_ID INT,
-    UNIQUE KEY UNIQUE_PRICE_COMPARISON
-    (PREVIOUS_HISTORY_ID , CURRENT_HISTORY_ID),
-    FOREIGN KEY(PRODUCT_ID) REFERENCES PRODUCTS(ID),
-    FOREIGN KEY(PREVIOUS_HISTORY_ID) REFERENCES PRICE_HISTORY(ID),
-    FOREIGN KEY(CURRENT_HISTORY_ID) REFERENCES PRICE_HISTORY(ID)
-    )
-    """)
-    
-    cur.close()
-    conn.close()
-
-    print("All tables created Successfully")
-
-# RUN QUERY
-
-def run_query(sql):
-
+def run_query(sql, params=()):
     conn = connect()
-    cur =  conn.cursor()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(sql, params)
+            rows = cur.fetchall()
+        for row in rows:
+            for key, value in row.items():
+                if isinstance(value, Decimal):
+                    row[key] = float(value)
+        return rows
+    finally:
+        conn.close()
 
-    cur.execute(sql)
-    rows = cur.fetchall()
-
-    cur.close()
-    conn.close()
-
-    for row in rows:
-        for key in row:
-            if isinstance(row[key], Decimal):
-                row[key] = float(row[key])
-
-    return rows
-
-# DELETE ALL DATA
 
 def delete_all_data():
-
     conn = connect()
-    cur =  conn.cursor()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM alerts")
+            cur.execute("DELETE FROM price_history")
+            cur.execute("DELETE FROM products")
+        conn.commit()
+    finally:
+        conn.close()
 
-    cur.execute("DELETE FROM ALERTS")
-    cur.execute("DELETE FROM PRICE_HISTORY")
-    cur.execute("DELETE FROM PRODUCTS")
-
-    cur.close()
-    conn.close()
-
-    print("All data deleted")
 
 if __name__ == "__main__":
     create_tables()
-
-
-
-
-
-    
+    print("Database and tables are ready.")
