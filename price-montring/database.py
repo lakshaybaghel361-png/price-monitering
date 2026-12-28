@@ -17,6 +17,9 @@ class SQLiteCursor:
         self._cursor.execute(sql, params)
         return self
 
+    def close(self):
+        self._cursor.close()
+
     def fetchall(self):
         return [dict(row) for row in self._cursor.fetchall()]
 
