@@ -6,11 +6,23 @@ from decimal import Decimal
 
 
 def _settings():
+    required = ("DB_HOST", "DB_USER", "DB_PASSWORD")
+    missing = [key for key in required if not os.getenv(key)]
+    if missing:
+        raise RuntimeError(
+            "Missing Render environment variables: "
+            + ", ".join(missing)
+            + ". Add your database connection details in Render > Environment."
+        )
+    try:
+        port = int(os.getenv("DB_PORT", "4000"))
+    except ValueError as exc:
+        raise RuntimeError("DB_PORT must be a valid number (TiDB Cloud usually uses 4000).") from exc
     return {
-        "host": os.environ["DB_HOST"],
-        "user": os.environ["DB_USER"],
-        "password": os.environ["DB_PASSWORD"],
-        "port": int(os.getenv("DB_PORT", "4000")),
+        "host": os.getenv("DB_HOST"),
+        "user": os.getenv("DB_USER"),
+        "password": os.getenv("DB_PASSWORD"),
+        "port": port,
     }
 
 
