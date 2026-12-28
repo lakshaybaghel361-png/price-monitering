@@ -19,8 +19,13 @@ def initialize_database():
 try:
     initialize_database()
 except Exception as exc:
-    st.error("Database connection/setup failed. Check DB_HOST, DB_USER, DB_PASSWORD, DB_NAME and DB_PORT in Render environment variables.")
-    st.exception(exc)
+    st.error("Database connection/setup failed.")
+    st.warning(str(exc))
+    st.info(
+        "To enable live price tracking, add DB_HOST, DB_USER, DB_PASSWORD, "
+        "DB_NAME and DB_PORT in the Render service Environment settings. "
+        "Never share database passwords in chat or public repositories."
+    )
     st.stop()
 
 
