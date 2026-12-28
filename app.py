@@ -36,14 +36,12 @@ create_tables()
 
 def run_query(query, params=None):
     conn = connect()
-    cur = conn.cursor()
-
     try:
-        cur.execute(query, params or ())
-        result = cur.fetchall()
-        return result
+        # The context manager closes SQLite and MySQL cursors consistently.
+        with conn.cursor() as cur:
+            cur.execute(query, params or ())
+            return cur.fetchall()
     finally:
-        cur.close()
         conn.close()
 
 
