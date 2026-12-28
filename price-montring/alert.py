@@ -12,7 +12,7 @@ def alerts(alert_percent=5):
             for item in product_list:
                 product_id = item["product_id"]
                 cur.execute(
-                    """SELECT id, price FROM price_history
+                    """SELECT price FROM price_history
                        WHERE product_id = %s
                        ORDER BY checked_at DESC, id DESC LIMIT 2""",
                     (product_id,),
@@ -21,25 +21,20 @@ def alerts(alert_percent=5):
                 if len(prices) < 2:
                     continue
 
-                current, previous = prices[0], prices[1]
-                new_price = float(current["price"])
-                old_price = float(previous["price"])
+                new_price = float(prices[0]["price"])
+                old_price = float(prices[1]["price"])
                 if old_price == 0:
                     continue
 
                 change_pct = (new_price - old_price) / old_price * 100
                 if abs(change_pct) >= float(alert_percent):
                     cur.execute(
-                        """INSERT IGNORE INTO alerts
-                           (product_id, old_price, new_price, change_pct,
-                            created_at, previous_history_id, current_history_id)
-                           VALUES (%s, %s, %s, %s, NOW(), %s, %s)""",
-                        (
-                            product_id, old_price, new_price, round(change_pct, 2),
-                            previous["id"], current["id"],
-                        ),
+                        """INSERT INTO alerts
+                           (product_id, old_price, new_price, change_pct, created_at)
+                           VALUES (%s, %s, %s, %s, NOW())""",
+                        (product_id, old_price, new_price, round(change_pct, 2)),
                     )
-                    alert_count += cur.rowcount
+                    alert_count += 1
         conn.commit()
         return alert_count
     except Exception:
